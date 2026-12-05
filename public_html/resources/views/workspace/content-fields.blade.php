@@ -1,0 +1,8 @@
+@php($metadata=$contentMetadata ?? (isset($a) ? App\Support\PortalContent::metadata($a->id) : []))
+<label class="field">Type<select name="content_type">@foreach(App\Support\PortalContent::TYPES as $option)<option @selected(($metadata['content_type']??'Announcement Banner')===$option)>{{$option}}</option>@endforeach</select></label>
+<label class="field">Portal Location<select name="portal_location">@foreach(App\Support\PortalContent::LOCATIONS as $option)<option @selected(($metadata['portal_location']??'Student Dashboard')===$option)>{{$option}}</option>@endforeach</select></label>
+<label class="field">Audience<select name="audience">@foreach(['All Students','All Student Leaders'] as $option)<option @selected(($metadata['audience']??'All Students')===$option)>{{$option}}</option>@endforeach</select></label>
+<label class="field">End Date & Time<input type="datetime-local" name="ends_at" value="{{isset($metadata['ends_at'])?\Carbon\Carbon::parse($metadata['ends_at'])->format('Y-m-d\TH:i'):''}}"></label>
+<label class="field">CTA Label<input name="cta_label" maxlength="80" value="{{$metadata['cta_label']??''}}"></label>
+<label class="field">CTA Destination<select name="cta_destination"><option value="">None</option>@foreach(['events'=>'Event & Activities','organizations'=>'Organizations','proposals'=>'Proposal Submission','achievements'=>'Achievement Form'] as $value=>$label)<option value="{{$value}}" @selected(($metadata['cta_destination']??'')===$value)>{{$label}}</option>@endforeach</select></label>
+<label class="field">Image<input type="file" name="image" accept="image/png,image/jpeg,image/webp">@if(isset($metadata['image']))<small>{{$metadata['image']['name']}}</small>@endif</label>
