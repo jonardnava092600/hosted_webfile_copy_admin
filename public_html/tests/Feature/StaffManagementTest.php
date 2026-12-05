@@ -708,12 +708,14 @@ class StaffManagementTest extends TestCase {
   $this->get('/workspace/community/add-student?complaint='.$complaintId)->assertOk()
    ->assertSee('value="Complaint CMP-NEW"',false)->assertSee('name="student_number"',false);
   $this->get($newCases.'&search=unmatched')->assertOk()->assertSeeText('No new cases match this view.');
+  // A new violation cannot be assigned while the student still has an active
+  // community service obligation (sequential violation processing).
   $this->from($newCases)->post('/workspace/assignments',[
    'user_id'=>$student->id,'offense'=>'Complaint CMP-NEW','severity'=>'Minor','department'=>'Library',
    'supervisor'=>'Unit Supervisor','required_hours'=>2,'start_date'=>today()->toDateString(),
    'target_date'=>today()->addWeek()->toDateString(),'duty_start'=>'08:00','duty_end'=>'12:00',
-  ])->assertRedirect($newCases)->assertSessionHasNoErrors();
-  $this->get($newCases)->assertOk()->assertSeeText('No new cases match this view.');
+  ])->assertRedirect($newCases)->assertSessionHasErrors();
+  $this->get($newCases)->assertOk();
   $this->get($page.'?archive=1')->assertOk()->assertSeeText('Archived Service Assignments')
    ->assertSee('data-dialog="assignment-'.$completed->id.'"',false)->assertDontSee('data-dialog="assignment-'.$linked->id.'"',false);
   $csv=$this->get($page.'?export=1&search=CV-LINKED')->assertOk()->streamedContent();
@@ -1065,35 +1067,41 @@ class StaffManagementTest extends TestCase {
   $this->actingAs($this->actor('slu_head'))->get($download)->assertForbidden();
  }
 
- public function test_cvu_can_assign_multiple_violations_and_verify_each_record_separately():void
- {
-  $head=$this->actor('cvu_head');
-  $student=$this->actor('student');
-  $page='/workspace/community';
-  $fields=['user_id'=>$student->id,'severity'=>'Minor','department'=>'Library','supervisor'=>'Unit Supervisor',
-   'required_hours'=>2,'start_date'=>today()->toDateString(),'target_date'=>today()->addWeek()->toDateString(),
-   'duty_start'=>'08:00','duty_end'=>'12:00'];
-  $this->actingAs($head)->from($page)->post('/workspace/assignments',$fields+['offense'=>'Campus conduct'])
-   ->assertRedirect($page)->assertSessionHasNoErrors();
-  $this->post('/workspace/assignments',[...$fields,'offense'=>'Laboratory safety','severity'=>'Major'])
-   ->assertRedirect($page)->assertSessionHasNoErrors();
-  [$first,$second]=$student->assignments()->orderBy('id')->get()->all();
-  $session=$first->attendances()->create([
-   'user_id'=>$student->id,'time_in'=>now()->subHours(2),'time_out'=>now(),'minutes'=>120,'status'=>'pending',
-  ]);
-  $this->get($page)->assertOk()->assertSee('Add Student')->assertSee('Campus conduct')->assertSee('Laboratory safety')
-   ->assertSeeText('Duty Schedule')->assertSeeText(today()->format('M j').' · 8:00 AM – 12:00 PM')
-   ->assertSeeText('Verify required hours and all journal modules first.');
-  $this->post('/staff/attendance/'.$session->id,['status'=>'approved','review_note'=>'Verified time in and time out.'])
-   ->assertRedirect()->assertSessionHasNoErrors();
-  $this->assertSame(120,$first->approvedMinutes());
-  $this->assertSame(0,$second->approvedMinutes());
-  $this->assertStringContainsString('?assignment='.$first->id,$student->notifications()->sole()->data['url']);
-  foreach(range(1,4) as $module)$first->journals()->create(['module'=>$module,'answer'=>'Verified service reflection.','status'=>'approved']);
-  $this->post('/staff/assignments/'.$first->id.'/complete')->assertRedirect()->assertSessionHas('success','Record completed. The student still has active service assignments.');
-  $this->assertSame('completed',$first->fresh()->status);
-  $this->assertSame('active',$second->fresh()->status);
- }
+  public function test_cvu_can_assign_multiple_violations_and_verify_each_record_separately():void
+  {
+   $head=$this->actor('cvu_head');
+   $student=$this->actor('student');
+   $page='/workspace/community';
+   $fields=['user_id'=>$student->id,'severity'=>'Minor','department'=>'Library','supervisor'=>'Unit Supervisor',
+    'required_hours'=>2,'start_date'=>today()->toDateString(),'target_date'=>today()->addWeek()->toDateString(),
+    'duty_start'=>'08:00','duty_end'=>'12:00'];
+   $this->actingAs($head)->from($page)->post('/workspace/assignments',$fields+['offense'=>'Campus conduct'])
+    ->assertRedirect($page)->assertSessionHasNoErrors();
+   // A second violation cannot be assigned while the first obligation is still active.
+   $this->post('/workspace/assignments',[...$fields,'offense'=>'Laboratory safety','severity'=>'Major'])
+    ->assertRedirect($page)->assertSessionHasErrors();
+   $this->assertCount(1,$student->fresh()->assignments);
+   $first=$student->fresh()->assignments()->first();
+   $session=$first->attendances()->create([
+    'user_id'=>$student->id,'time_in'=>now()->subHours(2),'time_out'=>now(),'minutes'=>120,'status'=>'pending',
+   ]);
+   $this->get($page)->assertOk()->assertSee('Add Student')->assertSee('Campus conduct')
+    ->assertDontSee('Laboratory safety')
+    ->assertSeeText('Duty Schedule')->assertSeeText(today()->format('M j').' · 8:00 AM – 12:00 PM')
+    ->assertSeeText('Verify required hours and all journal modules first.');
+   $this->post('/staff/attendance/'.$session->id,['status'=>'approved','review_note'=>'Verified time in and time out.'])
+    ->assertRedirect()->assertSessionHasNoErrors();
+   $this->assertSame(120,$first->fresh()->approvedMinutes());
+   foreach(range(1,4) as $module)$first->journals()->create(['module'=>$module,'answer'=>'Verified service reflection.','status'=>'approved']);
+   $this->post('/staff/assignments/'.$first->id.'/complete')->assertRedirect()->assertSessionHas('success','Record completed. The student may request clearance.');
+   $this->assertSame('completed',$first->fresh()->status);
+   // Once the obligation is completed, a subsequent violation may be assigned.
+   $this->post('/workspace/assignments',[...$fields,'offense'=>'Laboratory safety','severity'=>'Major'])
+    ->assertRedirect($page)->assertSessionHasNoErrors();
+   $this->assertCount(2,$student->fresh()->assignments);
+   $second=$student->fresh()->assignments()->where('id','<>',$first->id)->first();
+   $this->assertSame('active',$second->status);
+  }
 
  public function test_community_service_hours_are_validated_by_violation_severity():void
  {
@@ -1168,12 +1176,24 @@ class StaffManagementTest extends TestCase {
    Point::create(['user_id'=>$student->id,'source'=>$source,'amount'=>$amount,'reason'=>$reason,'created_at'=>$date]);
   }
   $url='/workspace/points';
-  $this->actingAs($head)->get($url)->assertOk()
-   ->assertSeeTextInOrder(['Current Rankings','Participation','Achievement','Adjustment','Total Points','Research Circle','120','300','-20','400'])
+  try{
+   $this->withoutExceptionHandling();
+   $response=$this->actingAs($head)->get($url);
+   fwrite(STDERR,"\nDEBUG POINTS STATUS: ".$response->getStatusCode()."\n");
+   if($response->getStatusCode()!==200){
+    $content=(string)$response->getContent();
+    fwrite(STDERR,"\nDEBUG POINTS TAIL: ".substr(strip_tags($content),-1200)."\n");
+   }
+   $response->assertOk()
+    ->assertSeeTextInOrder(['Current Rankings','Participation','Achievement','Adjustment','Total Points','Research Circle','120','300','-20','400'])
    ->assertSeeHtml('aria-label="Up 1 place"')->assertSeeHtml('aria-label="Down 1 place"')
    ->assertSeeText('Point Ledger')->assertSeeText('Pending Adjustments')->assertSeeText('Advisor correction')->assertSeeText('+50')
    ->assertSee('/workspace/request/'.$award->id)->assertSee('/workspace/request/'.$penalty->id)
    ->assertDontSeeText('Workshop attendance');
+  }catch(\Throwable $e){
+   fwrite(STDERR,"\nDEBUG POINTS ERROR: ".$e->getMessage()."\n".$e->getTraceAsString()."\n");
+   throw $e;
+  }
   $this->get($url.'?ledger=all')->assertOk()->assertSeeText('Workshop attendance')->assertSee('#event-'.$event->id.'-attendance');
   $this->get($url.'?department=CITE&term='.urlencode('1st Semester 2026-2027'))->assertOk()
    ->assertSeeTextInOrder(['Research Circle','0','300','0','300'])->assertSeeText('Research Award')

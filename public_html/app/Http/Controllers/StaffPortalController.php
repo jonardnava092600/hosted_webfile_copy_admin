@@ -17,11 +17,11 @@ class StaffPortalController extends Controller
 {
  public static function menus(string $role):array {
   return match($role){
-   'cvu_head'=>['dashboard'=>'Dashboard','complaints'=>'Complaints & Concerns','lost-found'=>'Lost & Found','readmission'=>'Re-Admission','id-replacement'=>'ID Replacement','community'=>'Community Service','seminars'=>'Seminar','clearance'=>'Clearance','reports'=>'Reports','settings'=>'Settings'],
-   'sfu_head'=>['dashboard'=>'Dashboard','applications'=>'Discount Applications','reports'=>'Reports','settings'=>'Settings'],
-   'slu_head'=>['dashboard'=>'Dashboard','organizations'=>'Organizations','proposals'=>'Proposals','events'=>'Events & Activities','achievements'=>'Achievements','points'=>'Leaderboards & Points','reports'=>'Reports','content'=>'Portal Content','settings'=>'Settings'],
-   'assistant'=>['dashboard'=>'Dashboard','inbox'=>'Report Inbox','leadership'=>'Student Leadership','scholarship'=>'Scholarship & Financial','values'=>'Character & Values','history'=>'Submission History','settings'=>'Settings'],
-   'admin'=>['dashboard'=>'Dashboard','inbox'=>'Report for Review','organization-documents'=>'Organization Documents','leadership'=>'Student Leadership','scholarship'=>'Scholarship & Financial','values'=>'Character & Values','history'=>'Review History','settings'=>'Settings'],
+   'cvu_head'=>['dashboard'=>'Dashboard','complaints'=>'Complaints & Concerns','lost-found'=>'Lost & Found','readmission'=>'Re-Admission','id-replacement'=>'ID Replacement','community'=>'Community Service','seminars'=>'Seminar','clearance'=>'Clearance','reports'=>'Reports','manual-downloads'=>'Manual Downloads','settings'=>'Settings'],
+   'sfu_head'=>['dashboard'=>'Dashboard','applications'=>'Discount Applications','reports'=>'Reports','manual-downloads'=>'Manual Downloads','settings'=>'Settings'],
+   'slu_head'=>['dashboard'=>'Dashboard','organizations'=>'Organizations','proposals'=>'Proposals','events'=>'Events & Activities','achievements'=>'Achievements','points'=>'Leaderboards & Points','reports'=>'Reports','content'=>'Portal Content','manual-downloads'=>'Manual Downloads','settings'=>'Settings'],
+   'assistant'=>['dashboard'=>'Dashboard','inbox'=>'Report Inbox','leadership'=>'Student Leadership','scholarship'=>'Scholarship & Financial','values'=>'Character & Values','history'=>'Submission History','manual-downloads'=>'Manual Downloads','settings'=>'Settings'],
+   'admin'=>['dashboard'=>'Dashboard','inbox'=>'Report for Review','organization-documents'=>'Organization Documents','leadership'=>'Student Leadership','scholarship'=>'Scholarship & Financial','values'=>'Character & Values','history'=>'Review History','manual-downloads'=>'Manual Downloads','settings'=>'Settings'],
    default=>[],
   };
  }
@@ -322,6 +322,9 @@ class StaffPortalController extends Controller
   $communityHourLimits=$r->user()->role==='cvu_head'?CommunityServiceHours::limits():[];
   $attendance=Attendance::with(['user','event','assignment'])->where('status','pending')->get();$journals=Journal::with('assignment.user')->where('status','pending')->get();
   $points=Point::with('user')->latest()->get();
+  $academicYears=DB::table('points')->whereNotNull('academic_year')->distinct()->pluck('academic_year');
+  $selectedYear=$r->input('academic_year');
+  if($selectedYear)$points=$points->where('academic_year',$selectedYear);
   $organizationPoints=($sluOrganizations&&!$membershipTab)?Point::join('users','points.user_id','=','users.id')
    ->whereNotNull('users.organization_id')->selectRaw('users.organization_id, SUM(points.amount) AS total')
    ->groupBy('users.organization_id')->pluck('total','users.organization_id'):collect();
@@ -407,7 +410,7 @@ class StaffPortalController extends Controller
   $sluActivity=$sluDashboard?$this->sluActivity($r):collect();
   $orgDirectory=$sluOrganizations&&!$membershipTab?$this->organizationDirectory($r,$organizations,$organizationPoints):null;
   $orgForm=$sluOrganizations?$this->organizationFormOptions():null;
-  return view('workspace.page',compact('selectedReport','reportHistory','selectedRequest','selectedHistory','page','menus','design','requests','reports','reportPeriods','sluReportActivity','cvuReportHistory','cvuReportPreview','cvuHistoryReport','cvuReportSubmissionDates','counts','reportCounts','organizations','events','eventVenues','eventCalendar','seminarOverview','assignments','students','attendance','journals','points','leadershipPoints','scoringPublication','scoringHistory','audit','contentLibrary','slots','clearanceBookings','clearanceAvailability','canConfirmClearance','canConfirmSelectedClearance','rules','sfuPrograms','sfuSummary','fullSluQueue','fullProposalQueue','sluDeadlines','sluActivity','membershipTab','orgDirectory','orgForm','achievementCategories','achievementMatch','cvuSummary','cvuReviewQueue','cvuCommunityStats','archivedRequestCount','communityHourLimits','checkedStudent','community'));
+  return view('workspace.page',compact('selectedReport','reportHistory','selectedRequest','selectedHistory','page','menus','design','requests','reports','reportPeriods','sluReportActivity','cvuReportHistory','cvuReportPreview','cvuHistoryReport','cvuReportSubmissionDates','counts','reportCounts','organizations','events','eventVenues','eventCalendar','seminarOverview','assignments','students','attendance','journals','points','leadershipPoints','academicYears','selectedYear','scoringPublication','scoringHistory','audit','contentLibrary','slots','clearanceBookings','clearanceAvailability','canConfirmClearance','canConfirmSelectedClearance','rules','sfuPrograms','sfuSummary','fullSluQueue','fullProposalQueue','sluDeadlines','sluActivity','membershipTab','orgDirectory','orgForm','achievementCategories','achievementMatch','cvuSummary','cvuReviewQueue','cvuCommunityStats','archivedRequestCount','communityHourLimits','checkedStudent','community'));
  }
 
  private function cvuReportPreviewData(Request $request):array
@@ -1378,7 +1381,14 @@ class StaffPortalController extends Controller
   $this->audit($r,'account.settings',$user->email);
   return back()->with('success',match($action){'password'=>'Password changed.','defaults'=>'Unit defaults saved.',default=>'Settings saved.'});
  }
- public function backup(Request $r){$role=$r->user()->role;$data=['created_at'=>now()->toIso8601String(),'unit'=>$role,'requests'=>$this->scope($r)->get()->map(fn($q)=>$q->only(['ticket','kind','status','details','created_at'])),'reports'=>$this->reports($r)->get()->map(fn($q)=>$q->only(['id','title','summary','snapshot','status','created_at']))];$this->audit($r,'backup.export',$role);return response()->streamDownload(fn()=>print(json_encode($data,JSON_PRETTY_PRINT)),'iServe-'.$role.'-'.now()->format('Ymd-His').'.json',['Content-Type'=>'application/json']);}
+  public function backup(Request $r){$role=$r->user()->role;$data=['created_at'=>now()->toIso8601String(),'unit'=>$role,'requests'=>$this->scope($r)->get()->map(fn($q)=>$q->only(['ticket','kind','status','details','created_at'])),'reports'=>$this->reports($r)->get()->map(fn($q)=>$q->only(['id','title','summary','snapshot','status','created_at']))];$this->audit($r,'backup.export',$role);return response()->streamDownload(fn()=>print(json_encode($data,JSON_PRETTY_PRINT)),'iServe-'.$role.'-'.now()->format('Ymd-His').'.json',['Content-Type'=>'application/json']);}
+  public function manualDownloads(Request $r){
+   abort_unless(in_array($r->user()->role,['admin','assistant','cvu_head','slu_head','sfu_head'],true),403);
+   $downloads=DB::table('audit_logs')->leftJoin('users','users.id','=','audit_logs.user_id')
+    ->where('audit_logs.action','manual.download')->select('audit_logs.*','users.name','users.student_id','users.role','users.email')
+    ->latest('audit_logs.id')->paginate(25)->appends($r->query());
+   return view('workspace.manual-downloads',compact('downloads'));
+  }
  public function rules(Request $r){
   $this->only($r,'slu_head');
   $v=$r->validate(['event'=>'required|integer|between:0,1000','achievement'=>'required|integer|between:0,1000','report'=>'required|integer|between:0,1000','participant'=>'required|integer|between:0,1000','penalty'=>'nullable|integer|between:0,1000']);

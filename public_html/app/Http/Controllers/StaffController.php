@@ -58,7 +58,7 @@ class StaffController extends Controller {
    if($q->kind==='clearance'&&$v['status']==='unit_approved'){$this->requireCondition(($details['identity_verified']??false)||$r->boolean('identity_verified'),422,'Verify the student identity before clearing.');$this->requireCondition(($details['hymn_completed']??false)||$r->boolean('hymn_completed'),422,'Confirm the UCU Hymn requirement before clearing.');$details['identity_verified']=true;$details['hymn_completed']=true;}
    if($v['status']==='approved'){
     if($q->kind==='leadership')$q->user->update(['organization_id'=>$details['organization_id'],'position'=>$details['position']]);
-    if($q->kind==='achievement')Point::firstOrCreate(['source'=>'achievement:'.$q->id],['user_id'=>$q->user_id,'amount'=>$details['awarded_points']??(json_decode(DB::table('settings')->where('key','staff.points-rules')->value('value')??'[]',true)['achievement']??100),'reason'=>$details['title']]);
+    if($q->kind==='achievement'){ $ay=DB::table('settings')->where('key','academic_year')->value('value'); Point::firstOrCreate(['source'=>'achievement:'.$q->id],['user_id'=>$q->user_id,'amount'=>$details['awarded_points']??(json_decode(DB::table('settings')->where('key','staff.points-rules')->value('value')??'[]',true)['achievement']??100),'reason'=>$details['title'],'academic_year'=>$ay]); }
     if($q->kind==='activity'){if($details['completion_report']??false)\App\Support\EventScoring::approveCompletion($q);else{$rules=json_decode(DB::table('settings')->where('key','staff.points-rules')->value('value')??'[]',true);$event=Event::create(['title'=>$details['title'],'description'=>$details['description'],'venue'=>$details['venue'],'starts_at'=>$details['starts_at'],'ends_at'=>$details['ends_at'],'capacity'=>$details['capacity'],'points'=>$rules['participant']??$details['points']]);\App\Support\EventScoring::register($event,$q);}}
     if($q->kind==='seminar'){
      $e=Event::lockForUpdate()->findOrFail($details['event_id']);$registered=$e->attendances()->where('user_id',$q->user_id)->where('status','<>','cancelled')->exists();
@@ -131,6 +131,7 @@ class StaffController extends Controller {
      $support=$draftSupport;
     }
     $user=User::lockForUpdate()->findOrFail($v['user_id']);$this->requireCondition($user->account_type==='student',422);
+    $this->requireCondition(!$user->assignments()->where('status','active')->exists(),422,'This student already has an active community service obligation. Complete the current violation before assigning another.');
     unset($v['required_hours'],$v['supporting_record']);
     $a=Assignment::create([...$v,'record_number'=>'CV-'.now()->format('Y').'-'.strtoupper(Str::random(6)),'required_minutes'=>$r->integer('required_hours')*60]);
     if(filled($decision)||$support)DB::table('settings')->insert(['key'=>'staff.assignment-support.'.$a->id,'value'=>json_encode($support+['decision'=>$decision],JSON_THROW_ON_ERROR)]);
@@ -165,11 +166,12 @@ class StaffController extends Controller {
      'task_confirmed'=>'accepted',
     ],[],['participation_confirmed'=>'event participation','task_confirmed'=>'task completion']);
    }
-   $decision=$r->only('status','review_note');
-   if($event&&$event->type!=='seminar'&&$r->status==='approved'){
-    $decision['awarded_badge']=$event->metadata['participation_badge']??null;
-    Point::firstOrCreate(['source'=>'attendance:'.$a->id],['user_id'=>$a->user_id,'amount'=>$event->points,'reason'=>$event->title]);
-   }
+    $decision=$r->only('status','review_note');
+    if($event&&$event->type!=='seminar'&&$r->status==='approved'){
+     $decision['awarded_badge']=$event->metadata['participation_badge']??null;
+     $ay=DB::table('settings')->where('key','academic_year')->value('value');
+     Point::firstOrCreate(['source'=>'attendance:'.$a->id],['user_id'=>$a->user_id,'amount'=>$event->points,'reason'=>$event->title,'academic_year'=>$ay]);
+    }
    $a->update($decision);
    $this->audit($r,'attendance.'.$r->status,(string)$a->id,$r->review_note);
    if($a->assignment_id||$a->event?->type==='leadership'){

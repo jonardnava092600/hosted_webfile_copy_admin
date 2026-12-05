@@ -21,5 +21,3 @@ class ProfileController extends Controller {
   $u->save();return back()->with('success','Settings saved.');
  }
 }
-
-

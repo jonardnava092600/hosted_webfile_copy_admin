@@ -29,6 +29,12 @@
                     @foreach($departments as $department)<option value="{{ $department }}" @selected(request('department') === $department)>{{ $department }}</option>@endforeach
                 </select>
             </label>
+            <label>Academic Year
+                <select name="academic_year">
+                    <option value="">All years</option>
+                    @foreach($academicYears as $year)<option value="{{ $year }}" @selected($selectedYear === $year)>{{ $year }}</option>@endforeach
+                </select>
+            </label>
             <noscript><button type="submit">Apply filters</button></noscript>
         </form>
     </div>

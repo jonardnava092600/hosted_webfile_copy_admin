@@ -38,6 +38,7 @@ Route::middleware(['auth','staff'])->group(function(){
  Route::post('/workspace/clearance/{serviceRequest}/appointment',[Portal::class,'clearanceAppointment'])->name('staff.clearance.appointment');
  Route::post('/workspace/settings',[Portal::class,'settings']);
  Route::get('/workspace/backup',[Portal::class,'backup']);
+ Route::get('/workspace/manual-downloads',[Portal::class,'manualDownloads'])->name('staff.manual-downloads');
  Route::post('/workspace/points-rules',[Portal::class,'rules']);
  Route::post('/workspace/adjustments',[Portal::class,'adjustment']);
  Route::post('/workspace/assignments',[Portal::class,'assignment']);
